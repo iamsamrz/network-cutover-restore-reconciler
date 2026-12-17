@@ -1,0 +1,4 @@
+{
+  "Site A routing neighbor": {"metric": "site_a_bgp", "expected": "established", "max_age_seconds": 120},
+  "Site B optics": {"metric": "site_b_optics", "expected": "up", "max_age_seconds": 120}
+}

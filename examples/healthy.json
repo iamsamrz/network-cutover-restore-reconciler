@@ -1,0 +1,4 @@
+{
+  "site_a_bgp": {"value": "established", "observed_at": "2026-12-20T04:01:15Z"},
+  "site_b_optics": {"value": "up", "observed_at": "2026-12-20T04:01:30Z"}
+}
