@@ -45,4 +45,13 @@ The CLI writes `receipt.md` and `verdict.json` to a new output directory. Exit 0
 
 Run `python3 -m unittest discover -s tests -v` for unit tests. CI also runs the full replay on released dependencies and uploads its five receipts and five JSON verdicts.
 
+CI requires at least 95% combined line and branch coverage for the reconciler. To check it locally with Python 3.14:
+
+```bash
+python -m pip install coverage==7.15.4
+python -m coverage run --branch --source=reconciler -m unittest discover -s tests -v
+python -m coverage json -o coverage.json
+python -c 'import json; raise SystemExit(json.load(open("coverage.json"))["totals"]["percent_covered"] < 95)'
+```
+
 [Changelog](CHANGELOG.md)
