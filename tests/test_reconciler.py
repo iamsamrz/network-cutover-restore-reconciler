@@ -112,3 +112,65 @@ class ReconcilerTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()) as stderr:
                 self.assertEqual(rc.main(args), 2)
             self.assertIn("output must be new", stderr.getvalue())
+
+    def test_rejects_duplicate_keys_and_ambiguous_timestamps(self):
+        report = self.root / "duplicate.json"
+        report.write_text('{"status":"approved","status":"blocked"}', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key: status"):
+            rc.read_json(report)
+        for invalid in (None, "2026-12-20T04:00:00"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "UTC offset"):
+                    rc.timestamp(invalid)
+        with self.assertRaisesRegex(ValueError, "missing baseline directory"):
+            rc.manifest(self.root / "absent")
+
+    def test_checks_approval_binding_fingerprint_format(self):
+        verdict = approval(self.expected)
+        verdict["impact"]["active_baseline_sha256"] = "invalid"
+        verdict["binding"]["active_baseline_sha256"] = "invalid"
+        verdict["binding"]["impact_sha256"] = rc.fingerprint(verdict["impact"])
+        with self.assertRaisesRegex(ValueError, "invalid baseline fingerprint"):
+            rc.approved_hash(verdict)
+
+    def test_load_evaluator_and_preserve_missing_and_fresh_evidence(self):
+        evaluator = self.root / "evaluator.py"
+        evaluator.write_text(
+            'def evaluate(rules, observations, at):\n'
+            '    return {"Site A": ("pass", "Matches expectation", "up", "up", 0),\n'
+            '            "Site B": ("pending", "Observation missing", "up", None, None)}\n',
+            encoding="utf-8",
+        )
+        evaluate = rc.load_evaluator(evaluator)
+        checks = rc.site_checks(evaluate, {"Site A": {"metric": "a"}, "Site B": {"metric": "b"}},
+                                {"a": {"observed_at": AT}}, RESTORED, AT)
+        self.assertEqual([(item["check"], item["status"], item["observed_at"]) for item in checks],
+                         [("Site A", "pass", AT), ("Site B", "pending", None)])
+        invalid = self.root / "invalid.py"
+        invalid.write_text("evaluate = None\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "no evaluate function"):
+            rc.load_evaluator(invalid)
+        with self.assertRaisesRegex(ValueError, "Check Evaluator Python file"):
+            rc.load_evaluator(self.root / "notes.txt")
+
+    def test_mismatch_receipt_names_changes(self):
+        report = rc.reconcile(approval(self.expected), self.expected, {"extra.json": "a"}, [], RESTORED, AT)
+        receipt = rc.markdown(report)
+        self.assertIn("**BASELINE MISMATCH**", receipt)
+        for change in ("Added: extra.json", "Removed: handoff.json", "Removed: summary.json"):
+            self.assertIn(change, receipt)
+
+    def test_failed_json_write_cleans_up_partial_receipt(self):
+        report = rc.reconcile(approval(self.expected), self.expected, self.expected, [], RESTORED, AT)
+        output = self.root / "closeout"
+        write_text = Path.write_text
+
+        def fail_json(path, data, **kwargs):
+            if path.name == "verdict.json":
+                raise OSError("simulated write failure")
+            return write_text(path, data, **kwargs)
+
+        with patch.object(Path, "write_text", fail_json):
+            with self.assertRaisesRegex(OSError, "simulated write failure"):
+                rc.write_reports(output, report)
+        self.assertFalse(output.exists())
